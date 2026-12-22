@@ -1,4 +1,4 @@
 provider "kubernetes" {
-  config_path    = pathexpand("~/.kube/config")
-  config_context = "devops-lab"
+  config_path    = pathexpand(var.kubeconfig_path)
+  config_context = var.kube_context
 }
