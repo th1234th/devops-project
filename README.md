@@ -1,47 +1,62 @@
 # DevOps Kubernetes Lab
 
 Local GitOps platform on Minikube: an nginx web app packaged with Docker and
-Helm, namespaces managed by Terraform, deployed by Argo CD, and built, scanned
-and released by GitHub Actions.
+Helm, namespaces managed by Terraform, deployed to **dev** and **prod** by
+Argo CD (app-of-apps), built, scanned, signed and released by GitHub Actions,
+with Prometheus/Grafana monitoring and Sealed Secrets.
 
 ## Architecture
 
 ```text
- git push ──► GitHub Actions ──────────────────────────────────────────┐
-              ├─ CI: hadolint · helm lint · kubeconform · terraform     │
-              │      validate · image build + Trivy scan                │
-              └─ Release (app/** changes on main):                      │
-                   build ─► Trivy ─► push ghcr.io/th1234th/devops-web:sha-<commit>
-                   └─► commit new tag to helm/myapp/values.yaml ────────┤
-                                                                        ▼
- Minikube (profile/context: devops-lab)                     GitHub repo (main)
- ├─ argocd        Argo CD ◄──────────── watches helm/myapp ─────────────┘
- │                  │ auto-sync (prune + self-heal)
- ├─ platform-lab  ◄─┘ Deployment · Service · Ingress · PDB (· HPA)
- │                  ConfigMap platform-config (Terraform)
- └─ ingress-nginx   http://myapp.local ─► Service myapp ─► pods :8080
+ PR ──► CI: hadolint · helm lint · kubeconform · terraform validate ·
+ │          Trivy (IaC config → code scanning, image CVEs)
+ ▼ merge (branch ruleset: PR + green CI required)
+ main ──► Release (app/** changes):
+ │          build ─► Trivy ─► push ghcr.io/th1234th/devops-web:sha-<commit>
+ │          (+ SBOM + SLSA provenance) ─► cosign sign (keyless)
+ │          └─► commit tag to helm/myapp/values-dev.yaml
+ │        Promote to production (manual, "production" environment approval):
+ │          cosign verify ─► commit tag to helm/myapp/values-prod.yaml
+ ▼
+ Minikube (profile/context: devops-lab)
+ ├─ argocd          Argo CD ── root app (argocd/root.yaml) ──► argocd/apps/
+ │                    ├─ AppProjects apps, platform-addons        (wave -2)
+ │                    ├─ sealed-secrets  → kube-system            (wave -1)
+ │                    ├─ monitoring      → monitoring             (wave  0)
+ │                    └─ ApplicationSet myapp → myapp-dev, myapp-prod (wave 1)
+ ├─ platform-dev    myapp (1 replica)         http://dev.myapp.local
+ ├─ platform-prod   myapp (HPA 2-5, PDB)      http://myapp.local
+ │                  each: Deployment (nginx + metrics exporter) · Service ·
+ │                  Ingress · NetworkPolicy · ServiceMonitor · platform-config
+ ├─ monitoring      kube-prometheus-stack (Prometheus, Grafana, exporters)
+ └─ kube-system     sealed-secrets-controller · Terraform state Secret
 ```
 
 | Path | Purpose |
 |------|---------|
-| [`app/`](app) | Static site served by a hardened, non-root nginx image (port 8080, `/healthz`) |
-| [`helm/myapp/`](helm/myapp) | Helm chart: Deployment, Service, Ingress, PodDisruptionBudget, optional HPA |
-| [`argocd/`](argocd) | Argo CD `AppProject` + `Application`; [`argocd/install/`](argocd/install) pins the Argo CD release |
-| [`terraform/kubernetes/`](terraform/kubernetes) | Namespaces `argocd` and `platform-lab`, ConfigMap `platform-config` |
-| [`.github/workflows/`](.github/workflows) | `ci.yaml` (validation on every push/PR), `release.yaml` (build, scan, publish, deploy) |
-| [`scripts/`](scripts) | Helper scripts (corporate CA for Minikube) |
+| [`app/`](app) | Static site served by a hardened, non-root nginx image (port 8080, `/healthz`, `stub_status` on 127.0.0.1:8081) |
+| [`helm/myapp/`](helm/myapp) | Helm chart; `values-dev.yaml` / `values-prod.yaml` hold the per-environment image tag and settings |
+| [`argocd/root.yaml`](argocd/root.yaml) | App-of-apps; the only Argo CD manifest applied by hand |
+| [`argocd/apps/`](argocd/apps) | Projects, add-ons and the `myapp` ApplicationSet (managed from Git) |
+| [`argocd/install/`](argocd/install) | Pinned Argo CD release + local patches |
+| [`platform/monitoring/`](platform/monitoring) | kube-prometheus-stack values, Grafana dashboard, sealed Grafana credentials |
+| [`terraform/kubernetes/`](terraform/kubernetes) | Namespaces (Pod Security labels) and per-env ConfigMaps; state in a cluster Secret |
+| [`.github/`](.github) | Workflows `ci`, `release`, `promote`, and Dependabot config |
+| [`scripts/`](scripts) | Corporate CA for Minikube, Argo CD password rotation, Grafana secret sealing |
 
 ## Prerequisites
 
-Docker, Minikube, kubectl, Helm 3, Terraform >= 1.5 and `make`.
+Docker, Minikube, kubectl, Helm 3, Terraform >= 1.5, `make` and python3 with
+`bcrypt`. `make tools` installs `kubeseal` and `cosign` into `~/.local/bin`.
 
 ## Setup
 
 ```bash
-# 1. Cluster
-minikube start -p devops-lab --driver=docker --embed-certs
+# 1. Cluster (4 GiB is enough; the monitoring stack is trimmed for it)
+minikube start -p devops-lab --driver=docker --embed-certs --memory 4g
 
-# 2. Everything else: CA trust, ingress addon, Terraform, Argo CD, application
+# 2. Everything else
+make tools
 make bootstrap
 ```
 
@@ -50,52 +65,79 @@ make bootstrap
 | Target | What it does |
 |--------|--------------|
 | `make trust-ca` | Installs the corporate CA in the Minikube node (see [Troubleshooting](#troubleshooting)) |
-| `make addons` | Enables the Minikube `ingress` addon |
-| `make terraform` | `terraform apply` in `terraform/kubernetes` |
+| `make addons` | Enables the Minikube `ingress` and `metrics-server` addons |
+| `make terraform` | Creates `argocd`, `monitoring`, `platform-dev`, `platform-prod` (state: Secret `tfstate-default-devops-lab` in `kube-system`) |
 | `make argocd` | Installs the pinned Argo CD release (`kubectl apply -k argocd/install`) |
-| `make app` | Registers the `platform-lab` project and the `myapp` application |
+| `make root` | Applies the app-of-apps; Argo CD installs everything else from Git |
+| `make argocd-password` | Replaces the initial Argo CD admin password (see [Access](#access)) |
+
+On a **new cluster**, the committed Grafana SealedSecret cannot be decrypted
+(the sealing key is per cluster): run `make seal-grafana`, commit
+`platform/monitoring/manifests/grafana-admin-sealedsecret.yaml` through a PR.
 
 Run `make help` for all targets.
 
 ## Access
 
-**Application** (ingress):
+Add the ingress hosts to `/etc/hosts` for a browser:
+`echo "$(minikube -p devops-lab ip) myapp.local dev.myapp.local" | sudo tee -a /etc/hosts`
 
-```bash
-make test
-# or
-curl -H "Host: myapp.local" http://$(minikube -p devops-lab ip)/
-```
+| What | How |
+|------|-----|
+| App (prod) | `make test ENV=prod` or <http://myapp.local> |
+| App (dev) | `make test` or <http://dev.myapp.local> |
+| Argo CD | `kubectl -n argocd port-forward svc/argocd-server 8443:443` → <https://localhost:8443>, user `admin`, password in `~/.config/devops-lab/argocd-admin-password` |
+| Grafana | `make grafana` → <http://localhost:3000>, user `admin`, password in `~/.config/devops-lab/grafana-admin-password`; dashboard *DevOps Lab / myapp* |
+| Prometheus | `make prometheus` → <http://localhost:9090> |
 
-To use a browser, add `$(minikube -p devops-lab ip) myapp.local` to `/etc/hosts`
-and open <http://myapp.local>. Without the ingress:
-`kubectl -n platform-lab port-forward svc/myapp 8080:80`.
-
-**Argo CD UI**:
-
-```bash
-kubectl -n argocd port-forward svc/argocd-server 8443:443
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
-```
-
-Open <https://localhost:8443> and log in as `admin`.
+Password files are created with mode 600 and never printed by the scripts.
 
 ## Delivery workflow
 
-1. Change something under `app/` and push to `main` (or merge a PR).
-2. `release.yaml` builds the image, fails on fixable HIGH/CRITICAL CVEs,
-   pushes `ghcr.io/th1234th/devops-web:sha-<commit>` and commits that tag to
-   `helm/myapp/values.yaml` (`[skip ci]`).
-3. Argo CD detects the new commit and rolls out the new version with zero
-   downtime (`maxUnavailable: 0`, readiness probe on `/healthz`).
+`main` is protected by the `protect-main` ruleset: changes go through a pull
+request and the CI checks must pass (no direct pushes, no force-push). Only the
+GitHub Actions bot may push the release/promotion commits.
 
+1. Open a PR; CI validates it. Merge it.
+2. If `app/` changed, `release.yaml` builds the image, fails on fixable
+   HIGH/CRITICAL CVEs, pushes `ghcr.io/th1234th/devops-web:sha-<commit>` with an
+   SBOM and provenance attestation, signs it with cosign and commits the tag to
+   `helm/myapp/values-dev.yaml`. Argo CD deploys it to **dev**.
+3. Check dev (`make test`), then run **Actions → Promote to production → Run
+   workflow** (optionally with a specific tag). After a reviewer approves the
+   `production` environment, the workflow verifies the image signature and
+   commits the tag to `values-prod.yaml`; Argo CD deploys it to **prod**.
+
+Rollouts have zero downtime (`maxUnavailable: 0`, readiness on `/healthz`).
 Image tags are immutable, so never rebuild an existing tag. Chart-only changes
-(e.g. `replicaCount`) are deployed by Argo CD directly without a new image.
+are deployed by Argo CD directly to both environments.
 
-To test an image locally without the registry: `make load TAG=dev-1`, then set
-`image.tag: "dev-1"` in `helm/myapp/values.yaml`.
+Verify a deployed image signature: `make verify-image ENV=prod`. To test an
+image without the registry: `make load TAG=dev-1`, then set that tag in a values
+file.
 
-`make lint` and `make scan` run the same checks as CI.
+`make lint` and `make scan` run the same checks as CI. Dependabot opens weekly
+PRs for the base image, GitHub Actions and the Terraform provider.
+
+## Security
+
+- Image: non-root, read-only root FS, no capabilities, seccomp `RuntimeDefault`,
+  pinned base digest; signed with cosign, SBOM + provenance attached.
+- Namespaces enforce the Pod Security `restricted` profile (`monitoring` is
+  `privileged` for node-exporter).
+- NetworkPolicy: app pods accept traffic only from `ingress-nginx` (HTTP) and
+  `monitoring` (metrics) and have no egress.
+- Argo CD projects limit sources, destinations and resource kinds.
+- Secrets in Git are SealedSecrets; only the in-cluster controller can decrypt them.
+
+## Autoscaling
+
+Prod runs an HPA (2–5 replicas, 70% CPU) fed by `metrics-server`:
+
+```bash
+make loadtest ENV=prod        # 120 s of load through the ingress
+kubectl -n platform-prod get hpa myapp -w
+```
 
 ## Troubleshooting
 
@@ -110,19 +152,23 @@ after the node is recreated.
 The page is not readable by the nginx user. The Dockerfile copies files with
 `--chmod=644`; keep that when adding files.
 
-**`ImagePullBackOff` on `ghcr.io/th1234th/devops-web`**
-The GHCR package must be public (GitHub → Packages → `devops-web` → Package
-settings → Change visibility), or add a pull secret through `imagePullSecrets`
-in the chart values.
+**Pods rejected with `violates PodSecurity "restricted"`**
+Set `securityContext` as in [`helm/myapp/values.yaml`](helm/myapp/values.yaml)
+(non-root, no privilege escalation, drop all capabilities, seccomp).
 
-**Ingress returns 404 or is not reachable**
-Check `minikube -p devops-lab addons list | grep ingress` and that the request
-uses the `Host: myapp.local` header.
+**App unreachable from another pod**
+Expected: the NetworkPolicy only admits the ingress controller and Prometheus.
 
-**Argo CD shows `OutOfSync`**
-`kubectl -n argocd get application myapp -o yaml` shows the sync status and
-errors. Resource kinds not listed in [`argocd/project.yaml`](argocd/project.yaml)
-are rejected by the project.
+**Argo CD shows `OutOfSync` / `SyncError`**
+`kubectl -n argocd get applications` and
+`kubectl -n argocd get application <name> -o yaml`. Resource kinds not listed in
+[`argocd/apps/projects.yaml`](argocd/apps/projects.yaml) are rejected.
+
+**Grafana login fails / `grafana-admin` secret missing**
+The SealedSecret was sealed for another cluster: `make seal-grafana` and commit.
+
+**Release or promotion push rejected**
+Check that the ruleset bypass list still contains the GitHub Actions app.
 
 **Re-applying Argo CD**
 Always use `make argocd`, not the upstream `stable` manifest, so the version
