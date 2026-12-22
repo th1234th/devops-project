@@ -136,7 +136,7 @@ PRs for the base image, GitHub Actions and the Terraform provider.
 Prod runs an HPA (2–5 replicas, 70% CPU) fed by `metrics-server`:
 
 ```bash
-make loadtest ENV=prod        # 120 s of load through the ingress
+make loadtest ENV=prod        # 120 s of load (hey, 50 workers) through the ingress
 kubectl -n platform-prod get hpa myapp -w
 ```
 
