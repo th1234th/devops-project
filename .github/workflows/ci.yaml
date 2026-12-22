@@ -34,20 +34,26 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.16.4
-      - run: helm lint helm/myapp --strict
-      - name: Render chart (with optional features enabled)
+      - name: Lint chart
+        run: |
+          for env in dev prod; do
+            helm lint helm/myapp --strict -f "helm/myapp/values-${env}.yaml"
+          done
+      - name: Render chart per environment
         run: |
           mkdir -p rendered
-          helm template myapp helm/myapp -n platform-lab > rendered/myapp.yaml
-          helm template myapp helm/myapp -n platform-lab \
-            --set autoscaling.enabled=true > rendered/myapp-hpa.yaml
+          for env in dev prod; do
+            helm template myapp helm/myapp -n "platform-${env}" \
+              -f "helm/myapp/values-${env}.yaml" \
+              --set metrics.serviceMonitor.enabled=true > "rendered/myapp-${env}.yaml"
+          done
       - name: kubeconform
         run: |
           docker run --rm -v "$PWD:/work" -w /work "$KUBECONFORM_IMAGE" \
             -strict -summary \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-            rendered/ argocd/myapp.yaml argocd/project.yaml
+            rendered/ argocd/root.yaml argocd/apps/
       - name: Build Argo CD install kustomization
         run: kubectl kustomize argocd/install > /dev/null
 
@@ -65,6 +71,33 @@ jobs:
       - run: terraform fmt -check -recursive -diff
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+
+  iac-scan:
+    name: Scan IaC configuration
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Trivy config (SARIF)
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work "$TRIVY_IMAGE" \
+            config --quiet --format sarif --output trivy-config.sarif .
+      # Only on main: pull requests (e.g. from Dependabot) get a read-only token.
+      - name: Upload to GitHub code scanning
+        if: github.event_name == 'push'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+      - name: Fail on HIGH/CRITICAL misconfigurations
+        run: |
+          for env in dev prod; do
+            docker run --rm -v "$PWD:/work" -w /work "$TRIVY_IMAGE" \
+              config --quiet --severity HIGH,CRITICAL --exit-code 1 \
+              --helm-values "helm/myapp/values-${env}.yaml" .
+          done
 
   image:
     name: Build and scan image

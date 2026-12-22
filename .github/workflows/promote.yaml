@@ -1,0 +1,70 @@
+name: Promote to production
+
+# Copies an image tag (by default the one running in dev) to the prod values.
+# The "production" environment requires a manual approval before this job runs,
+# and only images signed by the release workflow on main can be promoted.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to promote (e.g. sha-1234567). Empty = tag currently deployed to dev.
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/devops-web
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve tag
+        id: vars
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$(sed -nE 's/^  tag: "?([^"]+)"?$/\1/p' helm/myapp/values-dev.yaml)}"
+          if [[ ! "$tag" =~ ^sha-[0-9a-f]{7}$ ]]; then
+            echo "::error::Invalid image tag '${tag}'"
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Verify image signature
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
+        run: |
+          cosign verify "${IMAGE}:${TAG}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yaml@refs/heads/main" \
+            > /dev/null
+
+      - name: Deploy to prod (update Helm values)
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
+          VALUES_FILE: helm/myapp/values-prod.yaml
+        run: |
+          if grep -q "^  tag: \"${TAG}\"$" "$VALUES_FILE"; then
+            echo "Production already runs ${TAG}"
+            exit 0
+          fi
+          sed -i -E "s/^(  tag: ).*/\1\"${TAG}\"/" "$VALUES_FILE"
+          grep -q "^  tag: \"${TAG}\"$" "$VALUES_FILE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(promote): deploy devops-web ${TAG} to prod [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "Promoted ${TAG} to production" >> "$GITHUB_STEP_SUMMARY"
