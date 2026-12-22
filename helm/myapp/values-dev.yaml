@@ -1,6 +1,6 @@
 # Development: updated automatically by the release workflow on every app change.
 image:
-  tag: "sha-0103539"
+  tag: "sha-8e0e652"
 
 replicaCount: 1
 
