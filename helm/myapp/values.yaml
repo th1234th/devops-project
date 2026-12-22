@@ -82,7 +82,7 @@ metrics:
       memory: 32Mi
   # Requires the Prometheus Operator CRDs (monitoring stack).
   serviceMonitor:
-    enabled: false
+    enabled: true
     interval: 15s
 
 # Default-deny for the pods: only the ingress controller (HTTP) and
