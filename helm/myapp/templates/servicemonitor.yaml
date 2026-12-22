@@ -5,6 +5,9 @@ metadata:
   name: {{ include "myapp.fullname" . }}
   labels:
     {{- include "myapp.labels" . | nindent 4 }}
+  annotations:
+    # Lets Argo CD sync even if the CRD is not installed yet (fresh bootstrap).
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   selector:
     matchLabels:
