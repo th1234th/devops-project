@@ -1,0 +1,55 @@
+# Workloads: restricted to the application namespaces and namespaced kinds.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: apps
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  description: DevOps lab applications (dev/prod)
+  sourceRepos:
+    - https://github.com/th1234th/devops-project.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: platform-*
+  # Namespaces are owned by Terraform; no cluster-scoped resources allowed.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+---
+# Cluster add-ons (operators, CRDs, monitoring), installed from pinned Helm charts.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-addons
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  description: Cluster add-ons
+  sourceRepos:
+    - https://github.com/th1234th/devops-project.git
+    - https://bitnami.github.io/sealed-secrets
+    - https://prometheus-community.github.io/helm-charts
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
