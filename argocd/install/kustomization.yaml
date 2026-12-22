@@ -24,3 +24,25 @@ patches:
       - op: replace
         path: /spec/template/spec/initContainers/0/imagePullPolicy
         value: IfNotPresent
+  # Argo CD has no built-in health check for Application resources; without it the
+  # app-of-apps would not wait for each sync wave to become healthy.
+  - target:
+      kind: ConfigMap
+      name: argocd-cm
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: argocd-cm
+      data:
+        resource.customizations.health.argoproj.io_Application: |
+          hs = {}
+          hs.status = "Progressing"
+          hs.message = ""
+          if obj.status ~= nil and obj.status.health ~= nil then
+            hs.status = obj.status.health.status
+            if obj.status.health.message ~= nil then
+              hs.message = obj.status.health.message
+            end
+          end
+          return hs
