@@ -1,5 +1,20 @@
-FROM nginx:1.28-alpine
+FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 
+LABEL org.opencontainers.image.title="devops-web" \
+      org.opencontainers.image.description="DevOps Kubernetes Lab web application" \
+      org.opencontainers.image.source="https://github.com/th1234th/devops-project"
+
+# Pull in Alpine security fixes released after the base image was built.
+RUN apk upgrade --no-cache \
+    && rm -f /etc/nginx/conf.d/default.conf
+
+COPY --chmod=644 nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=644 index.html /usr/share/nginx/html/index.html
 
-EXPOSE 80
+# Built-in "nginx" user (uid 101); nginx.conf keeps all writable paths in /tmp.
+USER 101
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]

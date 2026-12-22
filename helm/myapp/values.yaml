@@ -1,17 +1,80 @@
-replicaCount: 5
+replicaCount: 2
+
 image:
-  repository: devops-web
-  tag: v1
+  repository: ghcr.io/th1234th/devops-web
+  # Immutable tag per build; updated automatically by the release workflow.
+  tag: "0.2.0"
   pullPolicy: IfNotPresent
 
-service: 
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+containerPort: 8080
+
+service:
   type: ClusterIP
   port: 80
 
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  host: myapp.local
+  path: /
+  pathType: Prefix
+  tls: []
+
+# Optional ConfigMap injected as environment variables (created by Terraform).
+platformConfigMap: platform-config
+
 resources:
   requests:
-    cpu: 100m
-    memory: 64Mi
+    cpu: 50m
+    memory: 32Mi
   limits:
     cpu: 250m
     memory: 128Mi
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  periodSeconds: 5
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 101
+  runAsGroup: 101
+  fsGroup: 101
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Requires metrics-server (`minikube addons enable metrics-server`).
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

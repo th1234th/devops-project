@@ -1,0 +1,8 @@
+{{- if .Values.ingress.enabled }}
+Application URL: http://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
+  Minikube: curl -H "Host: {{ .Values.ingress.host }}" http://$(minikube -p devops-lab ip)/
+{{- else }}
+Port-forward the service:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "myapp.fullname" . }} 8080:{{ .Values.service.port }}
+  curl http://localhost:8080
+{{- end }}
