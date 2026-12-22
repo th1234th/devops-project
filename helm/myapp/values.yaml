@@ -2,8 +2,8 @@ replicaCount: 2
 
 image:
   repository: ghcr.io/th1234th/devops-web
-  # Immutable tag per build; updated automatically by the release workflow.
-  tag: "sha-0103539"
+  # Set per environment in values-<env>.yaml (updated by the release/promote workflows).
+  tag: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -63,6 +63,34 @@ securityContext:
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+
+# nginx-prometheus-exporter sidecar reading nginx stub_status.
+metrics:
+  enabled: true
+  image:
+    repository: nginx/nginx-prometheus-exporter
+    tag: "1.5.5"
+    pullPolicy: IfNotPresent
+  port: 9113
+  scrapeUri: http://127.0.0.1:8081/stub_status
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 32Mi
+  # Requires the Prometheus Operator CRDs (monitoring stack).
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+
+# Default-deny for the pods: only the ingress controller (HTTP) and
+# Prometheus (metrics) may connect; no egress.
+networkPolicy:
+  enabled: true
+  ingressControllerNamespace: ingress-nginx
+  monitoringNamespace: monitoring
 
 podDisruptionBudget:
   enabled: true
