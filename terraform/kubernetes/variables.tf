@@ -10,20 +10,25 @@ variable "kube_context" {
   default     = "devops-lab"
 }
 
-variable "app_namespace" {
-  description = "Namespace where the application is deployed by Argo CD."
-  type        = string
-  default     = "platform-lab"
-}
-
 variable "argocd_namespace" {
   description = "Namespace where Argo CD is installed."
   type        = string
   default     = "argocd"
 }
 
-variable "environment" {
-  description = "Environment name exposed to the application."
+variable "monitoring_namespace" {
+  description = "Namespace of the Prometheus/Grafana stack."
   type        = string
-  default     = "development"
+  default     = "monitoring"
+}
+
+variable "environments" {
+  description = "Application environments: one namespace (platform-<key>) each, deployed by Argo CD."
+  type = map(object({
+    display_name = string
+  }))
+  default = {
+    dev  = { display_name = "development" }
+    prod = { display_name = "production" }
+  }
 }
