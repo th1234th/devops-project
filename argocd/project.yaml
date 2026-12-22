@@ -1,0 +1,25 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-lab
+  namespace: argocd
+spec:
+  description: DevOps lab applications
+  sourceRepos:
+    - https://github.com/th1234th/devops-project.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: platform-lab
+  # Namespaces are owned by Terraform; no cluster-scoped resources allowed.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
