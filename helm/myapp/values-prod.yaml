@@ -1,0 +1,16 @@
+# Production: updated only by the promote workflow (requires approval).
+image:
+  tag: "sha-0103539"
+
+ingress:
+  host: myapp.local
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
