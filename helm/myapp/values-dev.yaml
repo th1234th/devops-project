@@ -1,0 +1,14 @@
+# Development: updated automatically by the release workflow on every app change.
+image:
+  tag: "sha-0103539"
+
+replicaCount: 1
+
+ingress:
+  host: dev.myapp.local
+
+podDisruptionBudget:
+  enabled: false
+
+autoscaling:
+  enabled: false
