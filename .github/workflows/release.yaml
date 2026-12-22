@@ -1,7 +1,9 @@
 name: Release
 
-# Builds the image, pushes it to GHCR with an immutable tag and commits the
-# new tag to the Helm values. Argo CD then deploys it (GitOps).
+# Builds the image, scans it, pushes it to GHCR with an immutable tag, SBOM and
+# provenance attestations, signs it with cosign (keyless) and commits the new tag
+# to the dev values. Argo CD then deploys it to platform-dev (GitOps).
+# Production is updated separately by the "Promote to production" workflow.
 on:
   push:
     branches: [main]
@@ -12,6 +14,7 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write # cosign keyless signing (GitHub OIDC)
 
 concurrency:
   group: release
@@ -20,6 +23,7 @@ concurrency:
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/devops-web
   TRIVY_IMAGE: aquasec/trivy:0.77.0
+  VALUES_FILE: helm/myapp/values-dev.yaml
 
 jobs:
   release:
@@ -52,17 +56,32 @@ jobs:
             image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
             "$IMAGE:${{ steps.vars.outputs.tag }}"
 
-      - name: Push
-        run: docker push "$IMAGE:${{ steps.vars.outputs.tag }}"
+      # Same build (served from the builder cache) pushed with SBOM and SLSA provenance.
+      - name: Push with SBOM and provenance
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ env.IMAGE }}:${{ steps.vars.outputs.tag }}
 
-      - name: Update Helm image tag
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign image (keyless)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Deploy to dev (update Helm values)
         env:
           TAG: ${{ steps.vars.outputs.tag }}
         run: |
-          sed -i -E "s/^(  tag: ).*/\1\"${TAG}\"/" helm/myapp/values.yaml
-          grep -q "^  tag: \"${TAG}\"$" helm/myapp/values.yaml
+          sed -i -E "s/^(  tag: ).*/\1\"${TAG}\"/" "$VALUES_FILE"
+          grep -q "^  tag: \"${TAG}\"$" "$VALUES_FILE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "chore(release): deploy devops-web ${TAG} [skip ci]"
+          git commit -am "chore(release): deploy devops-web ${TAG} to dev [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main
