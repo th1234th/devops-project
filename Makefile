@@ -103,12 +103,12 @@ test: ## Smoke-test the app of ENV through the ingress
 	curl -fsS -H "Host: $(HOST)" http://$$(minikube -p $(PROFILE) ip)/
 
 LOAD_SECONDS     ?= 120
-LOAD_CONCURRENCY ?= 32
+LOAD_CONCURRENCY ?= 50
+HEY_IMAGE        := williamyeh/hey@sha256:6e63ae9c5801204cf7abe22c9ddf82d1bcbc7140ffd206a9bd83a8a643dcd6f2
 .PHONY: loadtest
-loadtest: ## Load ENV through the ingress and show the HPA (use ENV=prod)
-	@ip=$$(minikube -p $(PROFILE) ip); \
-	echo "Loading http://$(HOST) for $(LOAD_SECONDS)s ($(LOAD_CONCURRENCY) workers)..."; \
-	timeout $(LOAD_SECONDS) sh -c 'seq 1000000000 | xargs -P $(LOAD_CONCURRENCY) -n 200 sh -c "for i in \"\$$@\"; do curl -s -o /dev/null -H \"Host: $(HOST)\" http://'$$ip'/; done" _' || true; \
+loadtest: ## Load ENV through the ingress with hey and show the HPA (use ENV=prod)
+	docker run --rm --network $(PROFILE) $(HEY_IMAGE) -z $(LOAD_SECONDS)s -c $(LOAD_CONCURRENCY) \
+	  -host $(HOST) http://$$(minikube -p $(PROFILE) ip)/
 	$(KUBECTL) -n $(NAMESPACE) get hpa
 
 .PHONY: grafana
