@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   packages: write
   id-token: write # cosign keyless signing (GitHub OIDC)
 
@@ -29,7 +29,11 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      # Pushes go through the write deploy key: the only bypass actor of the
+      # protect-main ruleset (GITHUB_TOKEN cannot bypass it on a personal repo).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       - name: Compute image tag
         id: vars
