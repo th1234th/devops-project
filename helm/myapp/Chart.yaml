@@ -2,5 +2,6 @@ apiVersion: v2
 name: myapp
 description: DevOps Kubernetes Lab Application
 type: application
-version: 0.2.0
+version: 0.2.1
 appVersion: "1.1.0"
+icon: https://raw.githubusercontent.com/kubernetes/community/master/icons/png/resources/labeled/deploy-128.png
