@@ -96,7 +96,8 @@ Password files are created with mode 600 and never printed by the scripts.
 
 `main` is protected by the `protect-main` ruleset: changes go through a pull
 request and the CI checks must pass (no direct pushes, no force-push). Only the
-GitHub Actions bot may push the release/promotion commits.
+release/promote workflows may push to `main`, using the `release-bot` deploy key
+(secret `RELEASE_DEPLOY_KEY`), the only bypass actor of the ruleset.
 
 1. Open a PR; CI validates it. Merge it.
 2. If `app/` changed, `release.yaml` builds the image, fails on fixable
@@ -168,7 +169,8 @@ Expected: the NetworkPolicy only admits the ingress controller and Prometheus.
 The SealedSecret was sealed for another cluster: `make seal-grafana` and commit.
 
 **Release or promotion push rejected**
-Check that the ruleset bypass list still contains the GitHub Actions app.
+Check that the `release-bot` deploy key (write access) exists and matches the
+`RELEASE_DEPLOY_KEY` secret; it is the only bypass actor of `protect-main`.
 
 **Re-applying Argo CD**
 Always use `make argocd`, not the upstream `stable` manifest, so the version
