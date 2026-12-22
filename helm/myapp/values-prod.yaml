@@ -1,6 +1,6 @@
 # Production: updated only by the promote workflow (requires approval).
 image:
-  tag: "sha-0103539"
+  tag: "sha-8e0e652"
 
 ingress:
   host: myapp.local
