@@ -75,11 +75,10 @@ lint: ## Run the same checks as CI
 	rm -rf .rendered && mkdir -p .rendered
 	for env in dev prod; do \
 	  helm lint helm/myapp --strict -f helm/myapp/values-$$env.yaml && \
-	  helm template myapp helm/myapp -n platform-$$env -f helm/myapp/values-$$env.yaml \
-	    --set metrics.serviceMonitor.enabled=true > .rendered/myapp-$$env.yaml || exit 1; \
+	  helm template myapp helm/myapp -n platform-$$env -f helm/myapp/values-$$env.yaml > .rendered/myapp-$$env.yaml || exit 1; \
 	done
 	docker run --rm -v "$(CURDIR):/work" -w /work $(KUBECONFORM_IMAGE) -strict -summary \
-	  -schema-location default -schema-location '$(CRD_SCHEMAS)' .rendered/ argocd/root.yaml argocd/apps/
+	  -schema-location default -schema-location '$(CRD_SCHEMAS)' .rendered/ argocd/root.yaml argocd/apps/ platform/monitoring/manifests/
 	rm -rf .rendered
 	cd terraform/kubernetes && terraform fmt -check -recursive && terraform validate
 	for env in dev prod; do \
